@@ -17,6 +17,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "SDL3/SDL.h"
@@ -164,7 +165,10 @@ static void draw_grid (void)
   SDL_RenderPresent(renderer);
 }
 
-static uint32_t crc[4];
+/* Number of generations compared for cycle detection, must be a power of two. */
+#define HISTORY 32
+
+static uint32_t crc[HISTORY];
 
 static int sequence_detected (unsigned int step)
 {
@@ -228,19 +232,30 @@ int main (int argc, char **argv)
     }
   }
 
-  SDL_Init(SDL_INIT_VIDEO);
+  if (init_grid(filename))
+    return 1;
 
-  SDL_CreateWindowAndRenderer(title, SIZEUNIT, SIZEUNIT, flags, &window, &renderer);
+  if (!SDL_Init(SDL_INIT_VIDEO))
+  {
+    fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+    return 1;
+  }
+
+  if (!SDL_CreateWindowAndRenderer(title, SIZEUNIT, SIZEUNIT, flags, &window, &renderer))
+  {
+    fprintf(stderr, "SDL_CreateWindowAndRenderer: %s\n", SDL_GetError());
+    SDL_Quit();
+    return 1;
+  }
+
   SDL_SetRenderLogicalPresentation(renderer, SIZEUNIT, SIZEUNIT, SDL_LOGICAL_PRESENTATION_LETTERBOX);
   SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_ADAPTIVE);
   SDL_RenderPresent(renderer);
   SDL_SyncWindow(window);
 
-  quit = init_grid(filename);
-
   while (!quit)
   {
-    crc[step & 3] = crc32(grid, SIZEUNIT * SIZEUNIT);
+    crc[step & (HISTORY - 1)] = crc32(grid, SIZEUNIT * SIZEUNIT);
 
     draw_grid();
 
@@ -271,7 +286,7 @@ int main (int argc, char **argv)
       }
     }
 
-    if (alive == 0 || sequence_detected(step & 3))
+    if (alive == 0 || sequence_detected(step & (HISTORY - 1)))
     {
       quit = 1;
     }
