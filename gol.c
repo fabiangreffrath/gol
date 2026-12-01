@@ -35,6 +35,7 @@ static int myargc;
 static char **myargv;
 
 unsigned char grid[SIZEUNIT][SIZEUNIT];
+static unsigned char neighbours[SIZEUNIT][SIZEUNIT];
 static unsigned int col_offset;
 
 #define EACH_CELL \
@@ -125,7 +126,7 @@ static unsigned int (*number_of_neighbours)(int x, int y) = number_of_neighbours
 
 static int survival_condition(int x, int y)
 {
-  const unsigned int n = number_of_neighbours(x, y);
+  const unsigned int n = neighbours[x][y];
 
   if (grid[x][y] & ALIVE)
     return (n == 2 || n == 3);
@@ -137,7 +138,7 @@ static void draw_grid (void)
 {
   enum {R, G, B};
 
-  const Uint8 colors[9][3] = {
+  static const Uint8 colors[8][3] = {
     {0x55, 0x57, 0x53}, /* Aluminium */
     {0xcc, 0x00, 0x00}, /* Scarlet Red */
     {0x75, 0x50, 0x7b}, /* Plum */
@@ -153,10 +154,9 @@ static void draw_grid (void)
 
   EACH_CELL
   {
-    if (grid[x][y] == ALIVE)
+    if (grid[x][y] & ALIVE)
     {
-      const int non = number_of_neighbours(x, y);
-      const Uint8 *const color = colors[(non + col_offset) & 7];
+      const Uint8 *const color = colors[(neighbours[x][y] + col_offset) & 7];
       SDL_SetRenderDrawColor(renderer, color[R], color[G], color[B], SDL_ALPHA_OPAQUE);
       SDL_RenderPoint(renderer, x, y);
     }
@@ -165,7 +165,6 @@ static void draw_grid (void)
   SDL_RenderPresent(renderer);
 }
 
-/* Number of generations compared for cycle detection, must be a power of two. */
 #define HISTORY 32
 
 static uint32_t crc[HISTORY];
@@ -185,7 +184,7 @@ static int sequence_detected (unsigned int step)
   return 0;
 }
 
-int command_line_parameter (const char *parm)
+static int command_line_parameter (const char *parm)
 {
   int i;
 
@@ -200,6 +199,25 @@ int command_line_parameter (const char *parm)
   return 0;
 }
 
+static int wait_for_quit (Uint32 ms)
+{
+  const Uint64 end = SDL_GetTicks() + ms;
+  SDL_Event event;
+
+  for (Uint64 now = SDL_GetTicks(); now < end; now = SDL_GetTicks())
+  {
+    if (SDL_WaitEventTimeout(&event, (Sint32) (end - now)) &&
+        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+         event.type == SDL_EVENT_KEY_DOWN ||
+         event.type == SDL_EVENT_QUIT))
+    {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   int quit = 0;
@@ -208,8 +226,6 @@ int main (int argc, char **argv)
   int flags = SDL_WINDOW_RESIZABLE;
   char *filename = NULL;
   int p;
-
-  SDL_Event event;
 
   myargc = argc;
   myargv = argv;
@@ -229,6 +245,11 @@ int main (int argc, char **argv)
     if (p + 1 < myargc)
     {
       filename = myargv[p + 1];
+    }
+    else
+    {
+      fprintf(stderr, "-pattern requires a file name\n");
+      return 1;
     }
   }
 
@@ -257,11 +278,11 @@ int main (int argc, char **argv)
   {
     crc[step & (HISTORY - 1)] = crc32(grid, SIZEUNIT * SIZEUNIT);
 
-    draw_grid();
-
     alive = 0;
     EACH_CELL
     {
+      neighbours[x][y] = number_of_neighbours(x, y);
+
       if (survival_condition(x, y))
       {
         grid[x][y] |= SURVIVE;
@@ -269,21 +290,16 @@ int main (int argc, char **argv)
       }
     }
 
+    draw_grid();
+
     EACH_CELL
     {
       grid[x][y] >>= 1;
     }
 
-    SDL_Delay(step ? 67 : 2000);
-
-    while (SDL_PollEvent(&event))
+    if (wait_for_quit(step ? 67 : 2000))
     {
-      if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-          event.type == SDL_EVENT_KEY_DOWN ||
-          event.type == SDL_EVENT_QUIT)
-      {
-        quit = 1;
-      }
+      quit = 1;
     }
 
     if (alive == 0 || sequence_detected(step & (HISTORY - 1)))
